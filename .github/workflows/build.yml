@@ -1,0 +1,42 @@
+
+name: Build Stockfish WASM
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Stockfish
+        run: |
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git stockfish
+
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git
+          ./emsdk/emsdk install latest
+          ./emsdk/emsdk activate latest
+
+      - name: Build Stockfish
+        run: |
+          source "$GITHUB_WORKSPACE/emsdk/emsdk_env.sh"
+          cd stockfish/src
+          make net
+          net=$(grep -oE 'nn-[0-9a-f]+\.nnue' evaluate.h | head -1)
+          COMPCXX=em++ make -j2 build ARCH=wasm32 EXTRALDFLAGS="--preload-file $net"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: stockfish-wasm
+          path: |
+            stockfish/src/stockfish.js
+            stockfish/src/stockfish.wasm
+            stockfish/src/stockfish.data
