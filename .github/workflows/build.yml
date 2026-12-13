@@ -6,10 +6,13 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout repository
@@ -31,11 +34,20 @@ jobs:
           cd stockfish/src
           make net
           net=$(grep -oE 'nn-[0-9a-f]+\.nnue' evaluate.h | head -1)
+          echo "NNUE-Netz: $net"
           COMPCXX=em++ make -j2 build ARCH=wasm32 EXTRALDFLAGS="--preload-file $net"
+
+      - name: Update NNUE release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp stockfish/src/stockfish.data stockfish.bin
+          gh release upload v1.0 stockfish.bin --clobber
 
       - name: Prepare deployment files
         run: |
           mkdir -p public
+
           cp stockfish/src/stockfish.js public/
           cp stockfish/src/stockfish.wasm public/
 
@@ -49,41 +61,98 @@ jobs:
           <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Stockfish WASM</title>
+            <title>Stockfish WASM Diagnose</title>
+            <style>
+              body {
+                background: #111;
+                color: #eee;
+                font-family: sans-serif;
+                padding: 20px;
+              }
+              h2 { color: #fff; }
+              #status {
+                color: #8bd5ff;
+                margin-bottom: 15px;
+              }
+              pre {
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                background: #222;
+                padding: 12px;
+                border-radius: 8px;
+                min-height: 180px;
+              }
+            </style>
           </head>
           <body>
-            <h2>Stockfish WASM</h2>
-            <pre id="output">Lade Stockfish ...</pre>
+            <h2>Stockfish WASM – Diagnose</h2>
+            <div id="status">JavaScript wird geladen ...</div>
+            <pre id="output"></pre>
+
             <script>
               const output = document.getElementById("output");
-              function log(t) {
-                output.textContent += t + "\n";
+              const status = document.getElementById("status");
+
+              function log(message) {
+                output.textContent += message + "\n";
               }
+
+              function setStatus(message) {
+                status.textContent = message;
+                log(message);
+              }
+
+              window.addEventListener("error", function(event) {
+                log("JAVASCRIPT-FEHLER: " + event.message);
+              });
+
+              window.addEventListener("unhandledrejection", function(event) {
+                log("PROMISE-FEHLER: " + event.reason);
+              });
+
               var Module = {
                 noExitRuntime: true,
+
                 locateFile: function(path) {
                   if (path.endsWith(".data")) {
+                    log("NNUE-Datendatei wird angefordert ...");
                     return "https://frosty-union-c7a2.cegevaupe.workers.dev/stockfish.data";
                   }
+
+                  log("Datei wird geladen: " + path);
                   return path;
                 },
-                print: log,
-                printErr: t => log("FEHLER: " + t),
-                onRuntimeInitialized: () => log("WebAssembly initialisiert.")
+
+                print: function(message) {
+                  log("ENGINE: " + message);
+                },
+
+                printErr: function(message) {
+                  log("ENGINE-FEHLER: " + message);
+                },
+
+                setStatus: setStatus,
+
+                monitorRunDependencies: function(left) {
+                  setStatus("Noch ausstehende Ladeabhängigkeiten: " + left);
+                },
+
+                onRuntimeInitialized: function() {
+                  setStatus("WebAssembly erfolgreich initialisiert.");
+                },
+
+                onAbort: function(reason) {
+                  setStatus("ABBRUCH: " + reason);
+                }
               };
             </script>
-            <script src="stockfish.js"></script>
+
+            <script
+              src="stockfish.js"
+              onerror="document.getElementById('status').textContent='FEHLER: stockfish.js konnte nicht geladen werden.'">
+            </script>
           </body>
           </html>
-          EOF
-
-          cat > public/_headers <<'EOF'
-          /*
-            Cross-Origin-Opener-Policy: same-origin
-            Cross-Origin-Embedder-Policy: require-corp
-
-          /stockfish.wasm
-            Content-Type: application/wasm
           EOF
 
           cat > wrangler.toml <<'EOF'
@@ -99,7 +168,23 @@ jobs:
           cat > worker.js <<'EOF'
           export default {
             async fetch(request, env) {
-              return env.ASSETS.fetch(request);
+              const response = await env.ASSETS.fetch(request);
+              const headers = new Headers(response.headers);
+
+              headers.set("Cross-Origin-Opener-Policy", "same-origin");
+              headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+
+              const url = new URL(request.url);
+
+              if (url.pathname.endsWith(".wasm")) {
+                headers.set("Content-Type", "application/wasm");
+              }
+
+              return new Response(response.body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers
+              });
             }
           };
           EOF
