@@ -1,5 +1,5 @@
 
-name: Build Stockfish WASM
+name: Build and Deploy Stockfish WASM
 
 on:
   workflow_dispatch:
@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -32,7 +33,78 @@ jobs:
           net=$(grep -oE 'nn-[0-9a-f]+\.nnue' evaluate.h | head -1)
           COMPCXX=em++ make -j2 build ARCH=wasm32 EXTRALDFLAGS="--preload-file $net"
 
-      - name: Upload build
+      - name: Prepare deployment files
+        run: |
+          mkdir -p public
+          cp stockfish/src/stockfish.js public/
+          cp stockfish/src/stockfish.wasm public/
+
+          if [ -f stockfish/src/stockfish.worker.js ]; then
+            cp stockfish/src/stockfish.worker.js public/
+          fi
+
+          cat > public/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="de">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Stockfish WASM</title>
+          </head>
+          <body>
+            <h2>Stockfish WASM</h2>
+            <pre id="output">Lade Stockfish ...</pre>
+            <script>
+              const output = document.getElementById("output");
+              function log(t) {
+                output.textContent += t + "\n";
+              }
+              var Module = {
+                noExitRuntime: true,
+                locateFile: function(path) {
+                  if (path.endsWith(".data")) {
+                    return "https://frosty-union-c7a2.cegevaupe.workers.dev/stockfish.data";
+                  }
+                  return path;
+                },
+                print: log,
+                printErr: t => log("FEHLER: " + t),
+                onRuntimeInitialized: () => log("WebAssembly initialisiert.")
+              };
+            </script>
+            <script src="stockfish.js"></script>
+          </body>
+          </html>
+          EOF
+
+          cat > public/_headers <<'EOF'
+          /*
+            Cross-Origin-Opener-Policy: same-origin
+            Cross-Origin-Embedder-Policy: require-corp
+
+          /stockfish.wasm
+            Content-Type: application/wasm
+          EOF
+
+          cat > wrangler.toml <<'EOF'
+          name = "long-credit-7b35"
+          main = "worker.js"
+          compatibility_date = "2026-12-13"
+
+          [assets]
+          directory = "./public"
+          binding = "ASSETS"
+          EOF
+
+          cat > worker.js <<'EOF'
+          export default {
+            async fetch(request, env) {
+              return env.ASSETS.fetch(request);
+            }
+          };
+          EOF
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: stockfish-wasm
@@ -40,3 +112,10 @@ jobs:
             stockfish/src/stockfish.js
             stockfish/src/stockfish.wasm
             stockfish/src/stockfish.data
+
+      - name: Deploy to Cloudflare
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
