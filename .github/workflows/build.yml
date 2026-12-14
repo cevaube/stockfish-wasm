@@ -61,7 +61,7 @@ jobs:
           <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Stockfish WASM Diagnose</title>
+            <title>Stockfish WASM – Thread-Diagnose</title>
             <style>
               body {
                 background: #111;
@@ -80,13 +80,12 @@ jobs:
                 background: #222;
                 padding: 12px;
                 border-radius: 8px;
-                min-height: 180px;
               }
             </style>
           </head>
           <body>
-            <h2>Stockfish WASM – Diagnose</h2>
-            <div id="status">JavaScript wird geladen ...</div>
+            <h2>Stockfish WASM – Thread-Diagnose</h2>
+            <div id="status">Diagnose startet ...</div>
             <pre id="output"></pre>
 
             <script>
@@ -101,6 +100,11 @@ jobs:
                 status.textContent = message;
                 log(message);
               }
+
+              log("Seite geladen.");
+              log("Cross-Origin-Isolated: " + window.crossOriginIsolated);
+              log("SharedArrayBuffer: " + typeof SharedArrayBuffer);
+              log("CPU-Threads laut Browser: " + navigator.hardwareConcurrency);
 
               window.addEventListener("error", function(event) {
                 log("JAVASCRIPT-FEHLER: " + event.message);
@@ -131,14 +135,12 @@ jobs:
                   log("ENGINE-FEHLER: " + message);
                 },
 
-                setStatus: setStatus,
-
                 monitorRunDependencies: function(left) {
-                  setStatus("Noch ausstehende Ladeabhängigkeiten: " + left);
+                  setStatus("Offene Ladeabhängigkeiten: " + left);
                 },
 
                 onRuntimeInitialized: function() {
-                  setStatus("WebAssembly erfolgreich initialisiert.");
+                  setStatus("WebAssembly initialisiert.");
                 },
 
                 onAbort: function(reason) {
